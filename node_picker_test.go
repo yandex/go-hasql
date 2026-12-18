@@ -18,6 +18,7 @@ package hasql
 
 import (
 	"database/sql"
+	"math"
 	"testing"
 	"time"
 
@@ -142,6 +143,30 @@ func TestRoundRobinNodePicker(t *testing.T) {
 		assert.Equal(t, 0, np.CompareNodes(a, a))
 		assert.Equal(t, 0, np.CompareNodes(b, b))
 	})
+}
+
+func TestRoundRobinNodePickerCounterBoundaries(t *testing.T) {
+	nodes := []CheckedNode[*sql.DB]{
+		{Node: NewNode("first", (*sql.DB)(nil))},
+		{Node: NewNode("second", (*sql.DB)(nil))},
+	}
+
+	for _, tt := range []struct {
+		name  string
+		start uint64
+	}{
+		{name: "cross_uint32_limit", start: math.MaxUint32 - 1},
+		{name: "wrap_uint64", start: math.MaxUint64 - 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			picker := new(RoundRobinNodePicker[*sql.DB])
+			picker.idx.Store(tt.start)
+
+			for _, want := range []CheckedNode[*sql.DB]{nodes[0], nodes[1], nodes[0]} {
+				assert.Equal(t, want, picker.PickNode(nodes))
+			}
+		})
+	}
 }
 
 func TestLatencyNodePicker(t *testing.T) {

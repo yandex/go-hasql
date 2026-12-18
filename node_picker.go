@@ -53,13 +53,13 @@ var _ NodePicker[*sql.DB] = (*RoundRobinNodePicker[*sql.DB])(nil)
 
 // RoundRobinNodePicker returns next node based on Round Robin algorithm and tries to preserve nodes order across checks
 type RoundRobinNodePicker[T Querier] struct {
-	idx uint32
+	idx atomic.Uint64
 }
 
 // PickNode returns next node in Round-Robin sequence
 func (r *RoundRobinNodePicker[T]) PickNode(nodes []CheckedNode[T]) CheckedNode[T] {
-	n := atomic.AddUint32(&r.idx, 1)
-	return nodes[(int(n)-1)%len(nodes)]
+	index := r.idx.Add(1) - 1
+	return nodes[index%uint64(len(nodes))]
 }
 
 // CompareNodes performs lexicographical comparison of two nodes
