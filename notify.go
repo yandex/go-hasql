@@ -16,20 +16,23 @@
 
 package hasql
 
+import "sync/atomic"
+
 // updateSubscriber represents a waiter for newly checked node event
 type updateSubscriber[T Querier] struct {
 	ch        chan *Node[T]
+	done      *atomic.Bool
 	criterion NodeStateCriterion
 }
 
 // addUpdateSubscriber adds new subscriber to notification pool
-func (cl *Cluster[T]) addUpdateSubscriber(criterion NodeStateCriterion) <-chan *Node[T] {
+func (cl *Cluster[T]) addUpdateSubscriber(criterion NodeStateCriterion, done *atomic.Bool) <-chan *Node[T] {
 	// buffered channel is essential
 	// read WaitForNode function for more information
 	ch := make(chan *Node[T], 1)
 	cl.subscribersMu.Lock()
 	defer cl.subscribersMu.Unlock()
-	cl.subscribers = append(cl.subscribers, updateSubscriber[T]{ch: ch, criterion: criterion})
+	cl.subscribers = append(cl.subscribers, updateSubscriber[T]{ch: ch, done: done, criterion: criterion})
 	return ch
 }
 
@@ -44,8 +47,13 @@ func (cl *Cluster[T]) notifyUpdateSubscribers(nodes CheckedNodes[T]) {
 	}
 
 	var nodelessWaiters []updateSubscriber[T]
+	var notified bool
 	// Notify all waiters
 	for _, subscriber := range cl.subscribers {
+		if subscriber.done.Load() {
+			continue
+		}
+
 		node := pickNodeByCriterion(nodes, cl.picker, subscriber.criterion)
 		if node == nil {
 			// Put waiter back
@@ -55,12 +63,12 @@ func (cl *Cluster[T]) notifyUpdateSubscribers(nodes CheckedNodes[T]) {
 
 		// We won't block here, read addUpdateWaiter function for more information
 		subscriber.ch <- node
+		notified = true
 		// No need to close channel since we write only once and forget it so does the 'client'
 	}
 
 	// call tracer callback only if at least one waiter has been notified
-	if len(cl.subscribers) != len(nodelessWaiters) &&
-		cl.tracer.WaitersNotified != nil {
+	if notified && cl.tracer.WaitersNotified != nil {
 		cl.tracer.WaitersNotified()
 	}
 

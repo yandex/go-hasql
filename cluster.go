@@ -150,7 +150,9 @@ func (cl *Cluster[T]) WaitForNode(ctx context.Context, criterion NodeStateCriter
 		return node, nil
 	}
 
-	ch := cl.addUpdateSubscriber(criterion)
+	var done atomic.Bool
+	defer done.Store(true)
+	ch := cl.addUpdateSubscriber(criterion, &done)
 
 	// Node might have appeared while we were adding waiter, recheck
 	node = cl.Node(criterion)

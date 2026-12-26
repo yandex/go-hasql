@@ -17,9 +17,11 @@
 package hasql
 
 import (
+	"context"
 	"database/sql"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
@@ -121,6 +123,40 @@ func TestCluster_Err(t *testing.T) {
 		cl.checkedNodes.Store(checkedNodes)
 
 		assert.ErrorIs(t, cl.Err(), io.EOF)
+	})
+}
+
+func TestCluster_WaitForNode(t *testing.T) {
+	t.Run("canceled", func(t *testing.T) {
+		cl := new(Cluster[*sql.DB])
+		cl.checkedNodes.Store(CheckedNodes[*sql.DB]{})
+		cl.tracer.WaitersNotified = func() { t.Error("unexpected notification") }
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		result := make(chan error, 1)
+		go func() {
+			_, err := cl.WaitForNode(ctx, Standby)
+			result <- err
+		}()
+
+		require.Eventually(t, func() bool {
+			cl.subscribersMu.Lock()
+			defer cl.subscribersMu.Unlock()
+			return len(cl.subscribers) == 1
+		}, time.Second, time.Millisecond)
+
+		cancel()
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(time.Second):
+			t.Fatal("WaitForNode did not return after cancellation")
+		}
+
+		cl.notifyUpdateSubscribers(CheckedNodes[*sql.DB]{})
+		assert.Empty(t, cl.subscribers)
 	})
 }
 
